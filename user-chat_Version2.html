@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>User — Conversations</title>
+  <style>
+    :root { --bg: #f6f8fb; --panel: #ffffff; --accent: #059669; --muted: #6b7280; }
+    body { margin: 0; font-family: Inter, system-ui, Arial, sans-serif; background: var(--bg); color: #111827; }
+    .app { display:flex; height:100vh; gap:16px; padding:16px; box-sizing:border-box; }
+    .left { width:320px; background:var(--panel); border-radius:8px; padding:12px; box-shadow: 0 2px 6px rgba(16,24,40,0.06); display:flex; flex-direction:column; }
+    .left h3 { margin:4px 0 12px; }
+    .controls { display:flex; gap:8px; margin-bottom:12px; }
+    .controls input[type="text"] { flex:1; padding:8px; border-radius:6px; border:1px solid #e5e7eb; }
+    .controls button { background:var(--accent); color:white; border:none; padding:8px 10px; border-radius:6px; cursor:pointer; }
+    .convo-list { overflow:auto; flex:1; padding-right:6px; }
+    .convo-item { padding:10px; border-radius:8px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .convo-item:hover { background:#f3f4f6; }
+    .convo-item.active { background:#ecfdf5; border:1px solid #bbf7d0; }
+    .small { font-size:0.85rem; color:var(--muted); }
+    .right { flex:1; display:flex; flex-direction:column; background:var(--panel); border-radius:8px; padding:12px; box-shadow: 0 2px 6px rgba(16,24,40,0.06); }
+    .header { margin-bottom:12px; }
+    .messages { flex:1; overflow:auto; padding:12px; border-radius:8px; background:linear-gradient(180deg, rgba(255,255,255,0.6), rgba(255,255,255,0.4)); display:flex; flex-direction:column; gap:8px; }
+    .msg { max-width:75%; padding:8px 10px; border-radius:10px; }
+    .msg.copilot { background:#eef2ff; align-self:flex-start; color:#0f172a; }
+    .msg.user { background:#d1fae5; align-self:flex-end; color:#0f172a; }
+    .meta { font-size:0.75rem; color:var(--muted); margin-top:6px; }
+    .composer { display:flex; gap:8px; margin-top:12px; align-items:center; }
+    .composer input[type="text"] { flex:1; padding:10px; border-radius:8px; border:1px solid #e5e7eb; }
+    .composer button { padding:10px 14px; border-radius:8px; border:none; cursor:pointer; background:var(--accent); color:white; }
+    .empty { display:flex; align-items:center; justify-content:center; height:100%; color:var(--muted); font-size:1rem; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="left" aria-label="Conversations">
+      <h3>Your Conversations</h3>
+      <div class="controls">
+        <input id="newTitleUser" placeholder="Start new conversation title (optional)" type="text" />
+        <button id="newBtnUser">New</button>
+      </div>
+      <div class="convo-list" id="convoListUser" role="list"></div>
+    </aside>
+
+    <main class="right" aria-live="polite">
+      <div class="header">
+        <div>
+          <strong id="convTitleUser">No conversation selected</strong>
+          <div class="small" id="convMetaUser">Select or create a conversation to reply to Copilot</div>
+        </div>
+      </div>
+
+      <div class="messages" id="messagesAreaUser">
+        <div class="empty" id="emptyHintUser">No messages yet. Select or create a conversation to get started.</div>
+      </div>
+
+      <div class="composer">
+        <input id="userInput" placeholder="Type your reply..." type="text" />
+        <button id="sendUser">Send</button>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    // Utilities (same structure as copilot page)
+    function readConversations() {
+      try { return JSON.parse(localStorage.getItem('conversations') || '[]'); } catch(e){ return []; }
+    }
+    function saveConversations(data) { localStorage.setItem('conversations', JSON.stringify(data)); }
+    function uid() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,9); }
+    function fmt(ts){ return new Date(ts).toLocaleString(); }
+    function escapeHtml(s){ return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+    let conversations = readConversations();
+    let selectedId = null;
+
+    // Elements
+    const convoListEl = document.getElementById('convoListUser');
+    const messagesArea = document.getElementById('messagesAreaUser');
+    const convTitle = document.getElementById('convTitleUser');
+    const convMeta = document.getElementById('convMetaUser');
+    const emptyHint = document.getElementById('emptyHintUser');
+    const newTitleInput = document.getElementById('newTitleUser');
+    const newBtn = document.getElementById('newBtnUser');
+    const sendUserBtn = document.getElementById('sendUser');
+    const userInput = document.getElementById('userInput');
+
+    // Render list
+    function renderList() {
+      conversations = readConversations();
+      convoListEl.innerHTML = '';
+      const list = conversations.slice().sort((a,b)=>b.createdAt-a.createdAt);
+      list.forEach(conv=>{
+        const div = document.createElement('div');
+        div.className = 'convo-item' + (conv.id === selectedId ? ' active' : '');
+        div.dataset.id = conv.id;
+        div.innerHTML = `
+          <div>
+            <div style="font-weight:600">${conv.title || '(untitled)'}</div>
+            <div class="small">${conv.messages.length ? conv.messages[conv.messages.length-1].text.slice(0,60) : 'No messages'}</div>
+          </div>
+          <div style="text-align:right">
+            <div class="small">${new Date(conv.createdAt).toLocaleString()}</div>
+            ${conv.startedBy === 'copilot' ? '<div class="small" style="color:#2563eb;font-weight:600">Started by Copilot</div>' : ''}
+          </div>
+        `;
+        div.addEventListener('click', ()=> selectConversation(conv.id));
+        convoListEl.appendChild(div);
+      });
+    }
+
+    // Select
+    function selectConversation(id) {
+      selectedId = id;
+      renderList();
+      renderConversation();
+    }
+
+    // Render messages
+    function renderConversation() {
+      const conv = conversations.find(c=>c.id===selectedId);
+      if (!conv) {
+        convTitle.textContent = 'No conversation selected';
+        convMeta.textContent = 'Select a conversation from the left or create a new one';
+        messagesArea.innerHTML = '<div class="empty">No messages yet. Select or create a conversation to get started.</div>';
+        return;
+      }
+      convTitle.textContent = conv.title || '(untitled)';
+      convMeta.textContent = `Started ${fmt(conv.createdAt)} by ${conv.startedBy}`;
+      if (!conv.messages.length) {
+        messagesArea.innerHTML = '<div class="empty">No messages yet in this conversation.</div>';
+        return;
+      }
+      messagesArea.innerHTML = '';
+      conv.messages.forEach(m=>{
+        const d = document.createElement('div');
+        d.className = 'msg ' + (m.sender === 'copilot' ? 'copilot' : 'user');
+        d.innerHTML = `<div>${escapeHtml(m.text)}</div><div class="meta">${m.sender} • ${fmt(m.time)}</div>`;
+        messagesArea.appendChild(d);
+      });
+      messagesArea.scrollTop = messagesArea.scrollHeight;
+    }
+
+    // Create new conversation (started by user)
+    function createConversationUser(title, initialMessage) {
+      const conv = {
+        id: uid(),
+        title: title || '',
+        createdAt: Date.now(),
+        startedBy: 'user',
+        messages: []
+      };
+      if (initialMessage) {
+        conv.messages.push({ sender: 'user', text: initialMessage, time: Date.now() });
+      }
+      conversations.unshift(conv);
+      saveConversations(conversations);
+      selectedId = conv.id;
+      renderList(); renderConversation();
+      localStorage.setItem('conversations_updated_at', Date.now());
+    }
+
+    // Send user message
+    function sendUserMessage() {
+      const text = userInput.value.trim();
+      if (!text) return;
+      if (!selectedId) {
+        createConversationUser(newTitleInput.value.trim(), text);
+        newTitleInput.value = '';
+      } else {
+        const conv = conversations.find(c=>c.id===selectedId);
+        if (!conv) return;
+        conv.messages.push({ sender: 'user', text, time: Date.now() });
+        saveConversations(conversations);
+        renderConversation();
+        localStorage.setItem('conversations_updated_at', Date.now());
+      }
+      userInput.value = '';
+    }
+
+    // Listen to storage updates
+    window.addEventListener('storage', (e)=>{
+      if (e.key === 'conversations' || e.key === 'conversations_updated_at') {
+        conversations = readConversations();
+        if (selectedId && !conversations.find(c=>c.id===selectedId)) selectedId = null;
+        renderList();
+        renderConversation();
+      }
+    });
+
+    // Bind UI
+    newBtn.addEventListener('click', ()=> {
+      createConversationUser(newTitleInput.value.trim(), '');
+      newTitleInput.value = '';
+    });
+    sendUserBtn.addEventListener('click', sendUserMessage);
+    userInput.addEventListener('keydown', (e)=> { if (e.key === 'Enter') sendUserMessage(); });
+
+    // initial render
+    renderList();
+    renderConversation();
+  </script>
+</body>
+</html>
